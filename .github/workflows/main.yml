@@ -4,67 +4,319 @@ name: MC EXECUTOR
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    paths:
+      - ".github/workflows/mc-executor.yml"
 
 permissions:
   contents: write
 
 jobs:
-  montar:
+  build:
+    name: Build MC EXECUTOR APK
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
-      - name: Configurar Java 17
-        uses: actions/setup-java@v5
+      - name: Install Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
-      - name: Configurar Gradle 8.9
-        uses: gradle/actions/setup-gradle@v5
-        with:
-          gradle-version: '8.9'
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Localizar projeto
+      - name: Create project
         shell: bash
         run: |
-          if [ -f MC-EXECUTOR/settings.gradle.kts ]; then
-            echo "PROJECT_DIR=MC-EXECUTOR" >> "$GITHUB_ENV"
-          elif [ -f settings.gradle.kts ]; then
-            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
-          else
-            echo "::error::Não encontrei settings.gradle.kts"
-            find . -maxdepth 3 -name settings.gradle.kts
-            exit 1
-          fi
+          mkdir -p app/src/main/java/com/mcexecutor
+          mkdir -p app/src/main/res/values
+          mkdir -p roblox/ServerScriptService
 
-      - name: Compilar aplicativo
-        shell: bash
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "MCExecutor"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+          }
+
+          android {
+              namespace = "com.mcexecutor"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.mcexecutor"
+                  minSdk = 23
+                  targetSdk = 28
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+          }
+
+          dependencies {
+              implementation("org.luaj:luaj-jse:3.0.1")
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:label="MC EXECUTOR"
+                  android:allowBackup="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="unspecified">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/mcexecutor/MainActivity.java <<'EOF'
+          package com.mcexecutor;
+
+          import android.app.*;
+          import android.os.*;
+          import android.graphics.Color;
+          import android.view.*;
+          import android.widget.*;
+          import org.luaj.vm2.*;
+          import org.luaj.vm2.lib.jse.*;
+
+          public class MainActivity extends Activity {
+              EditText editor;
+              TextView console;
+              LinearLayout root;
+              LuaValue lua;
+
+              void log(String s) {
+                  console.append(s + "\n");
+              }
+
+              public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().setStatusBarColor(Color.rgb(20,20,30));
+                  getWindow().setNavigationBarColor(Color.BLACK);
+
+                  root = new LinearLayout(this);
+                  root.setOrientation(1);
+                  root.setPadding(12,12,12,12);
+                  root.setBackgroundColor(Color.rgb(18,18,27));
+
+                  TextView title = new TextView(this);
+                  title.setText("MC EXECUTOR");
+                  title.setTextColor(Color.WHITE);
+                  title.setTextSize(23);
+                  title.setGravity(Gravity.CENTER);
+                  root.addView(title);
+
+                  editor = new EditText(this);
+                  editor.setGravity(Gravity.TOP);
+                  editor.setTextColor(Color.WHITE);
+                  editor.setHintTextColor(Color.GRAY);
+                  editor.setHint("Digite seu código Lua...");
+                  editor.setText("print('MC EXECUTOR iniciado!')");
+                  editor.setBackgroundColor(Color.rgb(35,35,48));
+                  editor.setMinLines(8);
+                  root.addView(editor, new LinearLayout.LayoutParams(
+                      -1,0,1));
+
+                  LinearLayout buttons = new LinearLayout(this);
+                  buttons.setOrientation(LinearLayout.HORIZONTAL);
+
+                  addButton(buttons,"RUN SCRIPTS",v -> execute());
+                  addButton(buttons,"CLEAR",v -> editor.setText(""));
+                  addButton(buttons,"SAVE",v -> save());
+
+                  root.addView(buttons);
+
+                  TextView label = new TextView(this);
+                  label.setText("CONSOLE");
+                  label.setTextColor(Color.WHITE);
+                  root.addView(label);
+
+                  console = new TextView(this);
+                  console.setTextColor(Color.GREEN);
+                  console.setTextSize(12);
+                  console.setBackgroundColor(Color.BLACK);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(console);
+                  root.addView(scroll,new LinearLayout.LayoutParams(
+                      -1,150));
+
+                  LinearLayout bottom = new LinearLayout(this);
+                  addButton(bottom,"CLEAR CONSOLE",
+                      v -> console.setText(""));
+                  addButton(bottom,"MY SCRIPTS",v -> load());
+                  root.addView(bottom);
+
+                  setContentView(root);
+              }
+
+              void addButton(LinearLayout parent,String name,
+                  View.OnClickListener listener) {
+                  Button button = new Button(this);
+                  button.setText(name);
+                  button.setTextSize(10);
+                  button.setOnClickListener(listener);
+                  parent.addView(button,new LinearLayout.LayoutParams(
+                      0,-2,1));
+              }
+
+              void execute() {
+                  try {
+                      lua = JsePlatform.standardGlobals();
+                      lua.get("print").set(new VarArgFunction() {
+                          public Varargs invoke(Varargs args) {
+                              StringBuilder s = new StringBuilder();
+                              for(int i=1;i<=args.narg();i++)
+                                  s.append(args.arg(i).tojstring()).append(" ");
+                              log(s.toString());
+                              return LuaValue.NONE;
+                          }
+                      });
+                      lua.load(editor.getText().toString()).call();
+                      log("Execução local concluída.");
+                  } catch(Exception e) {
+                      log("ERRO: " + e.getMessage());
+                  }
+              }
+
+              void save() {
+                  try {
+                      String name = "script_" + System.currentTimeMillis() + ".lua";
+                      java.io.File dir = new java.io.File(getFilesDir(),"scripts");
+                      dir.mkdirs();
+                      java.io.FileOutputStream out =
+                          new java.io.FileOutputStream(new java.io.File(dir,name));
+                      out.write(editor.getText().toString().getBytes("UTF-8"));
+                      out.close();
+                      log("Salvo: " + name);
+                  } catch(Exception e) {
+                      log("Erro ao salvar: " + e.getMessage());
+                  }
+              }
+
+              void load() {
+                  java.io.File dir = new java.io.File(getFilesDir(),"scripts");
+                  java.io.File[] files = dir.listFiles();
+                  if(files == null || files.length == 0) {
+                      log("Nenhum script salvo.");
+                      return;
+                  }
+                  String[] names = new String[files.length];
+                  for(int i=0;i<files.length;i++) names[i]=files[i].getName();
+                  new AlertDialog.Builder(this)
+                      .setTitle("MY SCRIPTS")
+                      .setItems(names,(d,n)->{
+                          try {
+                              byte[] data = java.nio.file.Files.readAllBytes(
+                                  files[n].toPath());
+                              editor.setText(new String(data,"UTF-8"));
+                          } catch(Exception e) {
+                              log("Erro ao abrir script.");
+                          }
+                      }).show();
+              }
+          }
+          EOF
+
+          cat > roblox/ServerScriptService/MCExecutorBridge.server.lua <<'EOF'
+          -- MC EXECUTOR: ponte autorizada por RemoteEvent.
+          -- Não executa código Lua arbitrário enviado pelo cliente.
+
+          local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+          local folder = Instance.new("Folder")
+          folder.Name = "MCExecutorRemotes"
+          folder.Parent = ReplicatedStorage
+
+          local request = Instance.new("RemoteEvent")
+          request.Name = "RequestAction"
+          request.Parent = folder
+
+          local ADMINS = {
+              -- Adicione aqui os UserIds autorizados.
+              [123456789] = true
+          }
+
+          local ACTIONS = {
+              Message = function(player, data)
+                  if typeof(data) ~= "string" then return end
+                  print("[MC EXECUTOR]", player.Name, data)
+              end
+          }
+
+          request.OnServerEvent:Connect(function(player, action, data)
+              if not ADMINS[player.UserId] then return end
+              if typeof(action) ~= "string" then return end
+
+              local callback = ACTIONS[action]
+              if callback then
+                  local success, err = pcall(callback, player, data)
+                  if not success then
+                      warn("[MC EXECUTOR]", err)
+                  end
+              end
+          end)
+          EOF
+
+          cat > README.md <<'EOF'
+          MC EXECUTOR
+          Android Lua editor and authorized Roblox RemoteEvent bridge.
+
+          Lua runs locally in the Android application.
+          Roblox server actions must be explicitly implemented and validated
+          in the owned Roblox experience.
+
+          Replace the example admin UserId before testing.
+          EOF
+
+      - name: Build APK
         run: |
-          cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon
+          gradle wrapper --gradle-version 8.9
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
-          cp "$APK" "$GITHUB_WORKSPACE/MC-EXECUTOR.apk"
-
-      - name: Disponibilizar APK
-        uses: actions/upload-artifact@v6
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: MC-EXECUTOR
-          path: MC-EXECUTOR.apk
-          if-no-files-found: error
+          name: MC-EXECUTOR-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+EOF
 
-      - name: Publicar Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "mc-$GITHUB_RUN_ID" \
-            MC-EXECUTOR.apk \
-            --title "MC EXECUTOR v1.0" \
-            --notes "Compilação Android do MC EXECUTOR."
