@@ -4,20 +4,34 @@ name: MC EXECUTOR
 on:
   workflow_dispatch:
   push:
-    paths:
-      - '.github/workflows/mc-executor.yml'
-      - 'projeto.zip'
+    branches:
+      - main
+      - master
 
 permissions:
   contents: write
 
 jobs:
   montar:
+    name: Compilar MC EXECUTOR
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Baixar repositório
-        uses: actions/checkout@v4
+      - name: Baixar projeto
+        uses: actions/checkout@v5
+
+      - name: Encontrar pasta do projeto
+        id: projeto
+        shell: bash
+        run: |
+          if [ -f "settings.gradle.kts" ] && [ -d "app" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f "MC-EXECUTOR/settings.gradle.kts" ]; then
+            echo "dir=MC-EXECUTOR" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Projeto Android não encontrado."
+            exit 1
+          fi
 
       - name: Configurar Java 17
         uses: actions/setup-java@v5
@@ -30,27 +44,35 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Extrair projeto
-        run: |
-          test -f projeto.zip
-          unzip -oq projeto.zip
-          test -d MC-EXECUTOR
-
       - name: Compilar APK
+        shell: bash
         run: |
-          cd MC-EXECUTOR
+          cd "${{ steps.projeto.outputs.dir }}"
           gradle assembleDebug --no-daemon
 
           APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
+
+          if [ ! -f "$APK" ]; then
+            echo "::error::APK não foi gerado."
+            exit 1
+          fi
+
           cp "$APK" "$GITHUB_WORKSPACE/MC-EXECUTOR.apk"
 
-      - name: Publicar APK no GitHub Releases
+      - name: Salvar APK como artefato
+        uses: actions/upload-artifact@v6
+        with:
+          name: MC-EXECUTOR-APK
+          path: MC-EXECUTOR.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publicar no GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "mc-$GITHUB_RUN_ID" \
-            "$GITHUB_WORKSPACE/MC-EXECUTOR.apk" \
+          gh release create "mc-$GITHUB_RUN_NUMBER" \
+            MC-EXECUTOR.apk \
             --repo "$GITHUB_REPOSITORY" \
             --title "MC EXECUTOR v1.0" \
-            --notes "Build Android do MC EXECUTOR."
+            --notes "APK compilado pelo GitHub Actions."
